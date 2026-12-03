@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# Open files in nvim inside Rex, in the session of the project they belong to.
+#
+#   rex-open FILE[:LINE[:COL]]...
+#
+# macOS sends files here through "Rex Open.app" (priv_scripts/install-rex-open),
+# the default app for code and text files: double-clicks in Finder and cmd+clicks
+# on paths in Rex both arrive this way.
+#
+# For each file:
+#   1. A file of a running Claude session (its scratchpad or tool results)
+#      goes to the pane that Claude runs in. Otherwise the project is the open
+#      project session (rex-sessionizer's records) that contains the file, else
+#      the project from rex-sessionizer's list that contains it, whose session
+#      is then created. A file outside every project gets a new session in its
+#      folder.
+#   2. There, the file opens in a running nvim (in Claude's tab, or the active
+#      tab, first), or else in nvim in a new split of Claude's pane or the
+#      session's focused pane, along its longer side. When you cmd+click in
+#      Rex, the focused pane is the one you clicked in, since the app keeps the
+#      server's focus in step with its own.
+
+export PATH="/opt/homebrew/bin:$HOME/.local/share/bob/nvim-bin:$PATH"
+if [[ -n $REX_BIN_DIR ]]; then
+    rex=$REX_BIN_DIR/rex
+else
+    for rex in /Applications/Rex*.app/Contents/Helpers/*/Contents/MacOS/rex; do
+        [[ -x $rex ]] && break
+    done
+fi
+dir="${BASH_SOURCE%/*}"
+sessionizer=$dir/rex-sessionizer
+lua=$dir/rex-open.lua
+records=~/.local/state/rex-sessionizer
+log=~/.local/state/rex-open.log
+
+mkdir -p "${log%/*}"
+echo "$(date '+%F %T') rex-open $*" >>"$log"
+exec 2>>"$log"
+
+# Start Rex if no app is connected, and wait for it
+app_client() {
+    "$rex" client ls --json 2>/dev/null |
+        jq -r 'first(.clients[] | select(.info.kind == "app" and .principal.transport == "unix" and .connection_state == "connected") | .client_id) // empty'
+}
+REX_CLIENT=$(app_client)
+if [[ -z $REX_CLIENT ]]; then
+    open -b com.superlogical.rex
+    for _ in $(seq 50); do
+        sleep 0.2
+        REX_CLIENT=$(app_client)
+        [[ -n $REX_CLIENT ]] && break
+    done
+fi
+export REX_CLIENT
+
+# "session ID<TAB>absolute project path" for each open recorded session
+live_projects() {
+    local live record uuid project
+    live=$("$rex" ls --json | jq -r '.sessions[].session_id | ltrimstr("session:")')
+    for record in "$records"/*=*; do
+        [[ -e $record ]] || continue
+        uuid=${record##*/}
+        project=${uuid#*=}
+        uuid=${uuid%%=*}
+        grep -qxF "$uuid" <<<"$live" || continue
+        project=${project//%2F//}
+        project=${project//%25/%}
+        [[ $project == "~"* ]] && project=$HOME${project#"~"}
+        printf 'session:%s\t%s\n' "$uuid" "$project"
+    done
+}
+
+# The open session whose project holds $1 (the deepest), as "ID<TAB>project"
+session_for() {
+    local best='' id project
+    while IFS=$'\t' read -r id project; do
+        if [[ $1 == "$project" || $1 == "$project"/* ]] && ((${#project} > ${#best})); then
+            best=$project
+            result="$id"$'\t'"$project"
+        fi
+    done < <(live_projects)
+    [[ -n $best ]] && echo "$result"
+}
+
+# A running Claude session that a path belongs to, as "PID<TAB>cwd": Claude
+# keeps its files under a folder named for the session ID (its scratchpad in
+# /private/tmp/claude-UID/<project>/<ID>/, tool results in ~/.claude/projects/
+# <project>/<ID>/), and ~/.claude/sessions/<PID>.json names each running one
+claude_for() {
+    local part file pid
+    local IFS=/
+    for part in $1; do
+        [[ $part =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || continue
+        for file in ~/.claude/sessions/*.json; do
+            [[ -e $file ]] || continue
+            pid=$(jq -r --arg id "$part" 'select(.sessionId == $id) | "\(.pid)\t\(.cwd)"' "$file" 2>/dev/null)
+            if [[ -n $pid ]] && kill -0 "${pid%%$'\t'*}" 2>/dev/null; then
+                echo "$pid"
+                return
+            fi
+        done
+    done
+}
+
+# Activate the app on a session's window
+show() {
+    "$sessionizer" --select "$1" >/dev/null
+    open -b com.superlogical.rex
+}
+
+open_one() {
+    local file=$1 line='' col=''
+    # path:line[:col], as compilers and grep print them
+    if [[ ! -e $file && $file =~ ^(.*):([0-9]+)(:([0-9]+))?:?$ ]]; then
+        file=${BASH_REMATCH[1]} line=${BASH_REMATCH[2]} col=${BASH_REMATCH[4]}
+    fi
+    file=${file#file://}
+    [[ $file == /* ]] || file=$PWD/$file
+    if [[ -d $file ]]; then
+        local folder=$file
+    else
+        local folder=${file%/*}
+    fi
+    file=$(cd "$folder" 2>/dev/null && pwd -P)/${file##*/}
+    [[ -d $file ]] && file=${file%/*}
+
+    local found session_id project anchor='' claude
+    # A Claude session's own files open beside the pane it's running in
+    claude=$(claude_for "$file")
+    if [[ -n $claude ]]; then
+        found=$(PID=${claude%%$'\t'*} "$rex" --timeout 5s do "$lua")
+        if [[ -n $found ]]; then
+            anchor=${found#*$'\t'}
+            found=${found%%$'\t'*}$'\t'${claude#*$'\t'}
+        fi
+    fi
+    [[ -z $found ]] && found=$(session_for "$file")
+    if [[ -z $found ]]; then
+        project=$("$sessionizer" --project-of "$file")
+        if [[ -n $project ]]; then
+            "$sessionizer" "$project" >/dev/null
+            found=$(session_for "$file")
+        fi
+    fi
+
+    local nvim_args=("$file")
+    [[ -n $line ]] && nvim_args=("+call cursor($line, ${col:-1})" "$file")
+
+    if [[ -z $found ]]; then
+        # Outside every project: a session of its own
+        local cwd=$folder
+        [[ -d $file ]] && cwd=$file
+        session_id=$("$rex" new "${cwd##*/}" --cwd "$cwd" --json -- nvim "${nvim_args[@]}" | jq -r .session_id) || return 1
+        show "$session_id"
+        return
+    fi
+    session_id=${found%%$'\t'*}
+    project=${found#*$'\t'}
+
+    local target window kind block extra
+    target=$(SESSION=$session_id ANCHOR=$anchor "$rex" --timeout 5s do "$lua") || return 1
+    IFS=$'\t' read -r kind window block extra <<<"$target"
+
+    if [[ $kind == nvim ]]; then
+        local sock="/tmp/nvim-rex-${block#block:}.sock" path=${file//\'/\'\'}
+        local cmd="execute('drop ' . fnameescape('$path'))"
+        [[ -n $line ]] && cmd+=" .. execute('call cursor($line, ${col:-1})')"
+        "$extra" --server "$sock" --remote-expr "$cmd" >/dev/null
+        "$rex" focus -s "$session_id" "$block" >/dev/null 2>&1
+        "$sessionizer" --select "$session_id" >/dev/null
+        "$rex" do session.select session_id="$session_id" window_id="$window" >/dev/null 2>&1
+        open -b com.superlogical.rex
+    else
+        "$rex" split -s "$session_id" -b "$block" --split="$extra" -c "$project" --focus=true -- nvim "${nvim_args[@]}" >/dev/null || return 1
+        "$sessionizer" --select "$session_id" >/dev/null
+        "$rex" do session.select session_id="$session_id" window_id="$window" >/dev/null 2>&1
+        open -b com.superlogical.rex
+    fi
+}
+
+for arg in "$@"; do
+    open_one "$arg"
+done

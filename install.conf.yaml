@@ -60,6 +60,7 @@
     ~/Library/Application Support/nushell: nushell
     ~/.config/ghostty: ghostty
     ~/.config/rex: rex
+    ~/.config/terminal-browser: terminal-browser
 
 - shell:
     - command: |
@@ -78,6 +79,23 @@
 
 - shell:
     - command: ~/.dotfiles/priv_scripts/install-rex
+      stdout: true
+      stderr: true
+    # Rex Open.app: default app for code/text files, opens them in nvim in Rex
+    - command: ~/.dotfiles/priv_scripts/install-rex-open
+      stdout: true
+      stderr: true
+
+- shell:
+    # No Homebrew formula; the upstream script installs to ~/.local/share and
+    # ~/.local/bin, then runs `setup`, which symlinks its agent skill into
+    # ~/.claude/skills (gitignored). Upgrade with `terminal-browser upgrade`.
+    # Settings (telemetry off) are linked from terminal-browser/.
+    - command: |
+        if [ ! -x "$HOME/.local/bin/terminal-browser" ]; then
+          curl -fsSL https://terminal-browser.sh/install | bash
+        fi
+      stdin: true
       stdout: true
       stderr: true
 

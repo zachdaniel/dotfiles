@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Build ~/Applications/Rex Open.app and make it the default app for code and
+# text files. It hands every file it's asked to open to scripts/rex-open, which
+# opens it in nvim in the right Rex session. Finder double-clicks and cmd+clicks
+# on paths in Rex both go through it. Safe to run again.
+set -euo pipefail
+
+app="$HOME/Applications/Rex Open.app"
+bundle_id=com.zachdaniel.rex-open
+plist="$app/Contents/Info.plist"
+pb=/usr/libexec/PlistBuddy
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
+# Extensions to open in nvim. Left out on purpose: html (browser), csv, log, pdf.
+extensions=(
+    ex exs heex eex leex erl hrl gleam
+    lua vim nu sh bash zsh fish
+    md markdown mdx txt rst org
+    json jsonc json5 yaml yml toml ini cfg conf env kdl nix
+    rs go zig c h cc cpp swift kt java scala clj cljs el
+    js mjs cjs jsx ts mts tsx vue svelte css scss sass less
+    py rb php pl sql graphql gql proto tf hcl
+    diff patch lock gitignore gitattributes editorconfig dockerfile
+)
+# Content types matched by kind rather than extension (extensionless scripts,
+# plain text with an unlisted extension)
+types=(public.plain-text public.source-code public.script public.shell-script public.text)
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+cat >"$tmp/main.applescript" <<'EOF'
+on open theItems
+    set args to ""
+    repeat with anItem in theItems
+        set args to args & " " & quoted form of POSIX path of anItem
+    end repeat
+    do shell script "$HOME/.dotfiles/scripts/rex-open" & args & " >/dev/null 2>&1 &"
+end open
+
+on run
+end run
+EOF
+
+mkdir -p "$HOME/Applications"
+rm -rf "$app"
+osacompile -o "$app" "$tmp/main.applescript"
+
+$pb -c "Set :CFBundleIdentifier $bundle_id" "$plist" 2>/dev/null || $pb -c "Add :CFBundleIdentifier string $bundle_id" "$plist"
+$pb -c "Add :CFBundleName string Rex Open" "$plist" 2>/dev/null || true
+# No Dock icon or menu bar, so Rex keeps the foreground
+$pb -c "Add :LSUIElement bool true" "$plist"
+
+# One document type claiming the extensions and kinds above
+$pb -c "Delete :CFBundleDocumentTypes" "$plist" 2>/dev/null || true
+$pb -c "Add :CFBundleDocumentTypes array" "$plist"
+$pb -c "Add :CFBundleDocumentTypes:0 dict" "$plist"
+$pb -c "Add :CFBundleDocumentTypes:0:CFBundleTypeName string Text" "$plist"
+$pb -c "Add :CFBundleDocumentTypes:0:CFBundleTypeRole string Editor" "$plist"
+$pb -c "Add :CFBundleDocumentTypes:0:LSHandlerRank string Default" "$plist"
+$pb -c "Add :CFBundleDocumentTypes:0:CFBundleTypeExtensions array" "$plist"
+for ext in "${extensions[@]}"; do
+    $pb -c "Add :CFBundleDocumentTypes:0:CFBundleTypeExtensions: string $ext" "$plist"
+done
+$pb -c "Add :CFBundleDocumentTypes:0:LSItemContentTypes array" "$plist"
+for type in "${types[@]}"; do
+    $pb -c "Add :CFBundleDocumentTypes:0:LSItemContentTypes: string $type" "$plist"
+done
+
+# osacompile signs the applet; editing Info.plist breaks that signature
+codesign --force --deep --sign - "$app"
+"$lsregister" -f "$app"
+
+# Make it the default for each extension's content type (whatever UTI the
+# system resolves it to, dynamic ones included) and for the kinds above
+cat >"$tmp/defaults.swift" <<'EOF'
+import AppKit
+import UniformTypeIdentifiers
+
+// LSSetDefaultRoleHandlerForContentType reports success but changes nothing
+// on recent macOS. NSWorkspace's setter works, but macOS asks to confirm each
+// change, so only the types not already ours are set.
+let app = URL(fileURLWithPath: CommandLine.arguments[1])
+let bundleID = Bundle(url: app)?.bundleIdentifier
+var seen = Set<String>()
+var changed = 0
+var failed: [String] = []
+let done = DispatchSemaphore(value: 0)
+for item in CommandLine.arguments.dropFirst(2) {
+    guard let type = item.contains(".") ? UTType(item) : UTType(filenameExtension: item) else {
+        failed.append("\(item): no type")
+        continue
+    }
+    guard seen.insert(type.identifier).inserted else { continue }
+    if let current = NSWorkspace.shared.urlForApplication(toOpen: type),
+       Bundle(url: current)?.bundleIdentifier == bundleID { continue }
+    changed += 1
+    NSWorkspace.shared.setDefaultApplication(at: app, toOpen: type) { error in
+        if let error { failed.append("\(item) (\(type.identifier)): \(error.localizedDescription)") }
+        done.signal()
+    }
+    done.wait()
+}
+print("\(seen.count) content types, \(changed) changed" + (failed.isEmpty ? "" : "; failed: " + failed.joined(separator: ", ")))
+EOF
+swift "$tmp/defaults.swift" "$app" "${extensions[@]}" "${types[@]}"

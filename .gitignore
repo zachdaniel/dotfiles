@@ -4,3 +4,9 @@ node_modules
 
 # Claude Code account-synced skills (managed by Claude, re-synced automatically)
 claude/skills/synced/
+
+# terminal-browser setup symlinks its skill here, pointing into ~/.local/share
+claude/skills/terminal-browser
+
+# nushell recreates an empty one here; real history lives in ~/.local/state
+nushell/history.sqlite3

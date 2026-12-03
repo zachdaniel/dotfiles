@@ -13,7 +13,7 @@ vim.pack.add({
   "https://github.com/MeanderingProgrammer/render-markdown.nvim",
   "https://github.com/nvim-lua/plenary.nvim",
   "https://github.com/santhosh-tekuri/wordiff.nvim",
-  -- "https://github.com/sindrets/diffview.nvim",
+  "https://github.com/sindrets/diffview.nvim",
   "https://github.com/echasnovski/mini.icons",
   "https://github.com/catppuccin/nvim",
   "https://github.com/folke/which-key.nvim",

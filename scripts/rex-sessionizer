@@ -12,6 +12,7 @@
 #                                         each open session on a Mac.
 #   rex-sessionizer --projects [--other]  Print "project<TAB>open session ID"
 #                                         for each project on a Mac.
+#   rex-sessionizer --project-of PATH     Print the project holding PATH.
 #
 # Projects are written as paths from ~, so they mean the same on both Macs.
 # Each session made here is recorded on its Mac as an empty file named
@@ -80,6 +81,15 @@ case $1 in
     ;;
 --sessions | --projects)
     ACTION=${1#--} OTHER=${2:+1} exec "$rex" --timeout 5s do "$lua"
+    ;;
+--project-of)
+    # The deepest project holding a path (rex-open uses this), if any
+    best=''
+    while read -r dir; do
+        if [[ $2 == "$dir" || $2 == "$dir"/* ]] && ((${#dir} > ${#best})); then best=$dir; fi
+    done < <(projects)
+    [[ -n $best ]] && echo "$best"
+    exit 0
     ;;
 --select | --other) ;;
 --*)

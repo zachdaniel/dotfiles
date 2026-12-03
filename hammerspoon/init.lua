@@ -17,6 +17,17 @@ PaperWM.swipe_gain = 2.0
 -- Exclude Stickies from tiling so its windows float
 PaperWM.window_filter = PaperWM.window_filter:setAppFilter("Stickies", false)
 
+-- Rex (build ~1992+) disables its green zoom/full-screen button, so
+-- hs.window:isMaximizable() is false and PaperWM's addWindow skips its windows
+-- (they still resize fine). Report Rex windows as maximizable so they tile.
+local windowMT = hs.getObjectMetatable("hs.window")
+local isMaximizable = windowMT.isMaximizable
+windowMT.isMaximizable = function(win)
+  local app = win:application()
+  if app and app:bundleID() == "com.superlogical.rex" then return true end
+  return isMaximizable(win)
+end
+
 -- WebKit helper processes ("CleanShot X Web Content", "zoom.us Calendar Web
 -- Content", ...) never own windows but stall accessibility queries for ~3s
 -- each while hs.window.filter registers running apps. Treat them as non-GUI.
