@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # One Rex session per project, on either Mac.
 #
-#   rex-sessionizer [PATH]                Switch the app to PATH's session: this
-#                                         Mac's, else the other Mac's, else a new
-#                                         one here. Without PATH, pick with fzf
-#                                         (Rex's cmd+o runs this in a split).
+#   rex-sessionizer [PATH]                Switch the app to PATH's session on
+#                                         this Mac, or a new one here. Without
+#                                         PATH, pick with fzf (Rex's cmd+o runs
+#                                         this in a split).
 #   rex-sessionizer --other PROJECT       The same, but only on the other Mac.
 #                                         PROJECT is a path from ~ there.
 #   rex-sessionizer --select ID           Switch the app to session ID.
@@ -172,7 +172,7 @@ fi
 selected=$(cd "$selected" && pwd)
 project=$(tilde "$selected")
 
-session_id=$(find_session "$project" all)
+session_id=$(find_session "$project" local)
 
 if [[ -z $session_id ]]; then
     session_id=$("$rex" new "$(basename "$selected")" --cwd "$selected" --json | jq -r .session_id) || exit 1
