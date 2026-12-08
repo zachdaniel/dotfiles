@@ -274,18 +274,24 @@ end
 -- wide, Slack's huddle window picks its own height. PaperWM sets full height,
 -- the app shrinks the window back, PaperWM sees the resize and retiles, and the
 -- window jitters. Once a window has refused the same height twice, stop asking
--- it for more height than it has (at the same width) and center it vertically
--- in its slot instead. A width change asks for the full slot again. Small
+-- it for more height than it has (at the same width) and leave it at the top of
+-- its slot instead. A width change asks for the full slot again. Small
 -- shortfalls (terminals snapping to whole rows) are left alone.
-local constrained, last_grow, pending = {}, {}, {}
+local constrained, last_grow = {}, {}
 local moveWindow = PaperWM.windows.moveWindow
 
 local function placeConstrained(window, frame)
   local current = window:frame() -- an in-flight animation's target, else the frame
   if current.w == frame.w and current.h < frame.h then
-    frame = hs.geometry.rect(frame.x, frame.y + (frame.h - current.h) // 2, frame.w, current.h)
+    frame = hs.geometry.rect(frame.x, frame.y, frame.w, current.h)
   end
-  moveWindow(window, frame)
+  -- like PaperWM's moveWindow, but without the animation: animating Slack's
+  -- huddle across the strip makes Slack grow it to the slot height mid-move
+  if frame == window:frame() then return end
+  local id = window:id()
+  PaperWM.state.uiWatcherStop(id)
+  window:setFrame(frame, 0)
+  hs.timer.doAfter(0.1, function() PaperWM.state.uiWatcherStart(id) end)
 end
 
 PaperWM.windows.moveWindow = function(window, frame)
@@ -303,17 +309,9 @@ PaperWM.windows.moveWindow = function(window, frame)
     end
   end
 
-  -- tileColumn moves a window to the top of its slot and then stretches it to
-  -- the bottom. Only the last move of a pass matters, so apply just that one.
-  local scheduled = pending[id] ~= nil
-  pending[id] = frame
-  if not scheduled then
-    hs.timer.doAfter(0, function()
-      local f = pending[id]
-      pending[id] = nil
-      placeConstrained(window, f)
-    end)
-  end
+  -- Apply synchronously, never deferred: PaperWM reads frames back right after
+  -- moving windows (a swap moves the window, then retiles from its new position).
+  placeConstrained(window, frame)
 end
 
 -- always active, even while paused
