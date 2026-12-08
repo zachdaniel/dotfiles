@@ -28,13 +28,49 @@ windowMT.isMaximizable = function(win)
   return isMaximizable(win)
 end
 
--- WebKit helper processes ("CleanShot X Web Content", "zoom.us Calendar Web
--- Content", ...) never own windows but stall accessibility queries for ~3s
--- each while hs.window.filter registers running apps. Treat them as non-GUI.
+-- WebKit helper processes ("CleanShot X Web Content", "Safari Web Content
+-- (Cached)", "uBO Lite Web Extension", ...) never own windows but stall each
+-- accessibility query for the full AX timeout (~1.5s) when hs.window.filter
+-- registers them, at startup and again whenever Safari spawns a new one.
+-- Treat them as non-GUI.
 local isGuiApp = hs.window.filter.isGuiApp
 hs.window.filter.isGuiApp = function(appname)
-  if appname and appname:sub(-12) == " Web Content" then return false end
+  if appname and (appname:find(" Web Content", 1, true) or appname:sub(-14) == " Web Extension") then
+    return false
+  end
   return isGuiApp(appname)
+end
+
+-- Apps can stop answering accessibility while running with no windows open
+-- (seen: Zoom, Notes, Activity Monitor, Xcode's Device Hub). Every AX query to
+-- them blocks for the full timeout (~1.5s), and hs.window.filter queries each
+-- running app when registering it, then retries windowless ones on timers. That
+-- froze Hammerspoon for a minute or more after startup. The window server knows
+-- which apps own windows without asking the app, so the filter's query gets a
+-- short timeout for apps that own none. A responsive app still answers in
+-- milliseconds. A hung one is skipped, and picked up the next time it activates.
+local windowOwners, windowOwnersAt = {}, 0
+local function ownsWindows(pid)
+  local now = hs.timer.secondsSinceEpoch()
+  if now - windowOwnersAt > 1 then -- hs.window.list costs ~20ms; registration comes in bursts
+    windowOwners, windowOwnersAt = {}, now
+    for _, w in ipairs(hs.window.list(true) or {}) do
+      if w.kCGWindowLayer == 0 then windowOwners[w.kCGWindowOwnerPID] = true end
+    end
+  end
+  return windowOwners[pid] == true
+end
+
+-- Only for window_filter's calls: hs.spaces and PaperWM query the Dock this way,
+-- and the Dock owns no normal windows either.
+local applicationElement = hs.axuielement.applicationElement
+hs.axuielement.applicationElement = function(app)
+  local element = applicationElement(app)
+  if element and debug.getinfo(2, "S").short_src:find("window_filter", 1, true)
+    and not ownsWindows(app:pid()) then
+    element:setTimeout(0.2)
+  end
+  return element
 end
 
 -- Keep the window filter (and Hammerspoon's global app watcher) running even
@@ -232,6 +268,36 @@ local function toggleTiling()
     hs.alert.show("Tiling paused")
     pauseTiling()
   end
+end
+
+-- Some windows won't take the height PaperWM gives their column: below ~900px
+-- wide, Slack's huddle window pins its height to its width. PaperWM sets full
+-- height, the app shrinks the window back, PaperWM sees the resize and retiles,
+-- and the window jitters. Remember the height a window settles on for a given
+-- slot and center it vertically in that slot instead of asking again. Small
+-- shortfalls (terminals snapping to whole rows) are left alone.
+local settled_heights = {} -- [window id] = { ["w:h" of slot] = settled height }
+local moveWindow = PaperWM.windows.moveWindow
+PaperWM.windows.moveWindow = function(window, frame)
+  local id = window:id()
+  local key = frame.w .. ":" .. frame.h
+  local function centered(h)
+    return hs.geometry.rect(frame.x, frame.y + (frame.h - h) // 2, frame.w, h)
+  end
+
+  local settled = settled_heights[id] and settled_heights[id][key]
+  if settled then return moveWindow(window, centered(settled)) end
+
+  moveWindow(window, frame)
+  hs.timer.doAfter(hs.window.animationDuration + 0.2, function()
+    -- :frame() reports an in-flight animation's target; _frame() reads the window
+    local got = window:_frame()
+    if got.x == frame.x and got.w == frame.w and frame.h - got.h > 50 then
+      settled_heights[id] = settled_heights[id] or {}
+      settled_heights[id][key] = got.h
+      moveWindow(window, centered(got.h))
+    end
+  end)
 end
 
 -- always active, even while paused
