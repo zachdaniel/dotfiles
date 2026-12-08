@@ -271,33 +271,49 @@ local function toggleTiling()
 end
 
 -- Some windows won't take the height PaperWM gives their column: below ~900px
--- wide, Slack's huddle window pins its height to its width. PaperWM sets full
--- height, the app shrinks the window back, PaperWM sees the resize and retiles,
--- and the window jitters. Remember the height a window settles on for a given
--- slot and center it vertically in that slot instead of asking again. Small
+-- wide, Slack's huddle window picks its own height. PaperWM sets full height,
+-- the app shrinks the window back, PaperWM sees the resize and retiles, and the
+-- window jitters. Once a window has refused the same height twice, stop asking
+-- it for more height than it has (at the same width) and center it vertically
+-- in its slot instead. A width change asks for the full slot again. Small
 -- shortfalls (terminals snapping to whole rows) are left alone.
-local settled_heights = {} -- [window id] = { ["w:h" of slot] = settled height }
+local constrained, last_grow, pending = {}, {}, {}
 local moveWindow = PaperWM.windows.moveWindow
+
+local function placeConstrained(window, frame)
+  local current = window:frame() -- an in-flight animation's target, else the frame
+  if current.w == frame.w and current.h < frame.h then
+    frame = hs.geometry.rect(frame.x, frame.y + (frame.h - current.h) // 2, frame.w, current.h)
+  end
+  moveWindow(window, frame)
+end
+
 PaperWM.windows.moveWindow = function(window, frame)
   local id = window:id()
-  local key = frame.w .. ":" .. frame.h
-  local function centered(h)
-    return hs.geometry.rect(frame.x, frame.y + (frame.h - h) // 2, frame.w, h)
+  if not constrained[id] then
+    local current = window:frame()
+    local animating = current ~= window:_frame()
+    local last = last_grow[id]
+    if not animating and last and last.w == frame.w and last.h == frame.h
+      and current.w == frame.w and frame.h - current.h > 50 then
+      constrained[id] = true
+    else
+      if frame.h - current.h > 50 then last_grow[id] = { w = frame.w, h = frame.h } end
+      return moveWindow(window, frame)
+    end
   end
 
-  local settled = settled_heights[id] and settled_heights[id][key]
-  if settled then return moveWindow(window, centered(settled)) end
-
-  moveWindow(window, frame)
-  hs.timer.doAfter(hs.window.animationDuration + 0.2, function()
-    -- :frame() reports an in-flight animation's target; _frame() reads the window
-    local got = window:_frame()
-    if got.x == frame.x and got.w == frame.w and frame.h - got.h > 50 then
-      settled_heights[id] = settled_heights[id] or {}
-      settled_heights[id][key] = got.h
-      moveWindow(window, centered(got.h))
-    end
-  end)
+  -- tileColumn moves a window to the top of its slot and then stretches it to
+  -- the bottom. Only the last move of a pass matters, so apply just that one.
+  local scheduled = pending[id] ~= nil
+  pending[id] = frame
+  if not scheduled then
+    hs.timer.doAfter(0, function()
+      local f = pending[id]
+      pending[id] = nil
+      placeConstrained(window, f)
+    end)
+  end
 end
 
 -- always active, even while paused
