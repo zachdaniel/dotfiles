@@ -6,10 +6,23 @@ $env.FOO = "bar"
 # locale, so tools fall back to C and pbcopy mangles UTF-8
 $env.LC_ALL = "en_US.UTF-8"
 
+# Regenerate an init script only when its generator binary is newer than the
+# cached output (brew relinks on upgrade). Spawning these every shell start
+# costs ~25ms.
+def cache-init [bin: string, out: string, ...args: string, --transform: closure] {
+    if not ($bin | path exists) { return }
+    let stale = (not ($out | path exists)) or ((ls $bin | get 0.modified) > (ls $out | get 0.modified))
+    if $stale {
+        let script = (^$bin ...$args | str join)
+        let script = if $transform != null { $script | do $transform } else { $script }
+        $script | save -f $out
+    }
+}
+
 # Carapace
 $env.CARAPACE_BRIDGES = 'zsh,fish,bash,inshellisense'
 mkdir $"($nu.cache-dir)"
-/opt/homebrew/bin/carapace _carapace nushell | save --force $"($nu.cache-dir)/carapace.nu"
+cache-init /opt/homebrew/bin/carapace $"($nu.cache-dir)/carapace.nu" _carapace nushell
 
 # Homebrew
 let brew_prefix = "/opt/homebrew"
@@ -78,14 +91,20 @@ if ($env.HOME | path join ".envrc" | path exists) {
     | load-env
 }
 
-# Generate starship.nu for config.nu to source
-if ("/opt/homebrew/bin/starship" | path exists) {
-    ^/opt/homebrew/bin/starship init nu | save -f ($nu.default-config-dir | path join "starship.nu")
+# Generate starship.nu for config.nu to source. Bake in the continuation prompt
+# (starship's default dim "∙ ") instead of spawning starship for it at startup.
+cache-init /opt/homebrew/bin/starship ($nu.default-config-dir | path join "starship.nu") init nu --transform {
+    str replace -r '\(\s*\^\S*starship prompt --continuation\s*\)' '"\e[90m∙\e[0m "'
 }
 
-# Generate mise.nu for config.nu to source
-if ($"($brew_prefix)/bin/mise" | path exists) {
-    ^($"($brew_prefix)/bin/mise") activate nu | save -f ($nu.default-config-dir | path join "mise.nu")
+# Generate mise.nu for config.nu to source. `mise activate` hard-codes a
+# snapshot of $env.PATH (plus its shims dir); swap that for a plain prepend of
+# the shims dir so the output is cacheable.
+# Also drop the pre_prompt hook so `mise hook-env` (~17ms) runs on cd, not on
+# every prompt. Trade-off: editing a mise.toml in place needs a cd to apply.
+cache-init $"($brew_prefix)/bin/mise" ($nu.default-config-dir | path join "mise.nu") activate nu --transform {
+    str replace -r r##'\$env\.PATH = \(r#'([^:']*/mise/shims)[^']*'# \| split row \(char esep\)\)'## r##'$$env.PATH = ($$env.PATH | prepend r#'${1}'#)'##
+    | str replace 'add-hook hooks.pre_prompt $mise_hook' ''
 }
 
 # pnpm

@@ -4,12 +4,7 @@
 # Inserts a blank line between shell prompts
 add_newline = false
 
-[elixir]
-disabled = true
-
-# [custom.elixir]
-# format = '[$symbol(v$output )]($style)'
-# command = "elixir --short-version 2>/dev/null || (elixir --version | grep '^Elixir' | awk '{print $2}')"
-# when = "test -f mix.exs"
-# style = 'bold purple'
-# symbol = '💧 '
+# Explicit format: starship only evaluates the modules listed here. The default
+# format runs every language module, which shell out to toolchains (`node
+# --version` through mise shims cost 100-500ms+ per prompt).
+format = "$username$hostname$directory$git_branch$git_state$git_status$cmd_duration$jobs$line_break$character"

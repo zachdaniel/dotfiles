@@ -201,13 +201,31 @@ local REX_BUNDLE_ID = "com.superlogical.rex"
 local nav_active = false
 
 -- Only Rex's terminal windows run its keymap; its other windows (Settings)
--- would just beep, so PaperWM keeps the keys there.
+-- would just beep, so PaperWM keeps the keys there. Older builds gave terminal
+-- windows an AXIdentifier of session-AppWindow-N; build 2348 dropped it, so
+-- also recognise them by their pane layout ("Split layout" split group).
 local function rexHandlesNav()
   local win = hs.window.focusedWindow()
   local app = win and win:application()
   if not (app and app:bundleID() == REX_BUNDLE_ID) then return false end
-  local id = hs.axuielement.windowElement(win):attributeValue("AXIdentifier")
-  return id ~= nil and id:find("^session%-") ~= nil
+  local el = hs.axuielement.windowElement(win)
+  local id = el:attributeValue("AXIdentifier")
+  if id ~= nil then return id:find("^session%-") ~= nil end
+  local function isTerminal(e)
+    return e:attributeValue("AXRole") == "AXTextArea" and e:attributeValue("AXDescription") == "Terminal"
+  end
+  for _, child in ipairs(el:attributeValue("AXChildren") or {}) do
+    if child:attributeValue("AXRole") == "AXSplitGroup"
+      and child:attributeValue("AXDescription") == "Split layout" then
+      return true
+    end
+    -- a single unsplit (or zoomed) pane may not sit in a split group
+    if isTerminal(child) then return true end
+    for _, grandchild in ipairs(child:attributeValue("AXChildren") or {}) do
+      if isTerminal(grandchild) then return true end
+    end
+  end
+  return false
 end
 
 local function updateNavKeys()
@@ -228,10 +246,16 @@ local function watchRexWindows(app)
   rex_observer:start()
 end
 
+-- vim keys in Slack (see slack_vim.lua). Global so its event tap isn't
+-- garbage collected.
+slack_vim = require("slack_vim")
+slack_vim.start()
+
 -- global so it isn't garbage collected
 app_watcher = hs.application.watcher.new(function(_, event, app)
   if event == hs.application.watcher.activated then
     updateNavKeys()
+    slack_vim.appActivated(app)
   elseif event == hs.application.watcher.launched and app:bundleID() == REX_BUNDLE_ID then
     watchRexWindows(app)
   end

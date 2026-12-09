@@ -33,6 +33,7 @@
     ~/.config/nvim: nvim
     ~/.config/direnv: direnv
     ~/.hammerspoon/init.lua: hammerspoon/init.lua
+    ~/.hammerspoon/slack_vim.lua: hammerspoon/slack_vim.lua
     ~/.config/.profile: .profile
     ~/.config/.bashrc: .bashrc
     ~/.config/starship.toml: starship.toml
