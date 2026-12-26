@@ -50,6 +50,9 @@ export PATH="/opt/homebrew/opt/icu4c@76/sbin:$PATH"
 # uv
 export PATH="/Users/zachdaniel/.local/bin:$PATH"
 
+# blood
+export PATH="$HOME/.blood/bin:$PATH"
+
 # bob (neovim version manager)
 export PATH="$HOME/.local/share/bob/nvim-bin:$PATH"
 

@@ -238,7 +238,17 @@ require("blink.cmp").setup({
 -- treesitter
 vim.g._ts_force_sync_parsing = true
 require("tree-sitter-manager").setup({
-  ensure_installed = { "lua", "elixir", "heex", "eex", "typescript", "tsx", "javascript", "json", "markdown", "markdown_inline", "css", "html", "bash", "regex", "vim", "vimdoc", "diff" },
+  ensure_installed = { "lua", "elixir", "heex", "eex", "typescript", "tsx", "javascript", "json", "markdown", "markdown_inline", "css", "html", "bash", "regex", "vim", "vimdoc", "diff", "blood" },
+  languages = {
+    blood = {
+      install_info = {
+        url = "https://github.com/anomalyco/tree-sitter-blood",
+        -- Pinned to match queries/blood/highlights.scm, copied from
+        -- editors/nvim in anomalyco/blood. This repo's own queries are for Zed.
+        revision = "53868306130cb4039580b2d12bf9d57684f93ab8",
+      },
+    },
+  },
 })
 
 vim.api.nvim_create_autocmd("FileType", {
@@ -515,6 +525,20 @@ vim.lsp.config('expert', {
 })
 
 vim.lsp.enable 'expert'
+
+-- Blood: the server ships in the compiler (`blood lsp`), not mason.
+-- No completion, formatting, rename or references yet.
+vim.filetype.add({ extension = { blood = "blood" } })
+
+vim.lsp.config('blood', {
+  cmd = { 'blood', 'lsp' },
+  filetypes = { 'blood' },
+  -- nested list = equal priority, flat list = in order, so workspace members
+  -- attach at the workspace root
+  root_markers = { 'workspace.blood', 'package.blood', '.git' },
+})
+
+vim.lsp.enable 'blood'
 
 vim.api.nvim_create_autocmd('LspAttach', {
   callback = function(args)
