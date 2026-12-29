@@ -1,0 +1,6 @@
+{
+  "name": "PaperWM",
+  "version": "1.0.0",
+  "author": "Michael Mogenson, ported by Zach Daniel",
+  "description": "Tile windows in a horizontally scrolling strip. Port of PaperWM.spoon to Hammerspoon 2."
+}

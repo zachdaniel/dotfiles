@@ -170,6 +170,21 @@ local tiling_hotkeys = {
   move_window_1       = { { "alt", "shift" }, "1" }
 }
 
+-- Swapping up from the top of a column, or down from the bottom, makes PaperWM
+-- drop the window from its layout (fixed upstream in f99e4c7). Do nothing
+-- instead. Has to come before actions() below, which captures the function.
+local swapWindows = PaperWM.windows.swapWindows
+PaperWM.windows.swapWindows = function(direction)
+  local Direction = PaperWM.windows.Direction
+  if direction == Direction.UP or direction == Direction.DOWN then
+    local win = hs.window.focusedWindow()
+    local index = win and PaperWM.state.windowIndex(win)
+    local target_row = index and index.row + direction // 2
+    if not (index and PaperWM.state.windowList(index.space, index.col, target_row)) then return end
+  end
+  return swapWindows(direction)
+end
+
 -- Modals with no trigger key: entered/exited programmatically. Hotkeys bound to
 -- them are only active while the modal is entered, i.e. while tiling is running
 -- (and for nav_modal, while Rex isn't frontmost).
@@ -280,6 +295,9 @@ end
 local function pauseTiling()
   tiling_modal:exit()
   PaperWM:stop()
+  -- otherwise a window that's still animating restarts its watcher when it
+  -- lands, and goes on retiling. Floating windows are restored by start().
+  PaperWM.state.clear()
   tiling_paused = true
   updateNavKeys()
 end
